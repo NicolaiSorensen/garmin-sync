@@ -1,6 +1,7 @@
 # garmin-sync on Azure
 
-Everything in its own resource group (`garmin`, Sweden Central), deployed by one script:
+Everything in its own resource group (`garmin`, Sweden Central), deployed by one script
+(PowerShell 7, Azure CLI, git):
 
 ```powershell
 az login
@@ -18,6 +19,7 @@ is pulled from `ghcr.io`.
 | Container app | `garmin-mcp` | public HTTPS, bearer token required, scales to zero |
 | Container Apps job | `garmin-provision` | manual; creates the database and its roles |
 | PostgreSQL flexible server | `garmin-pg-<suffix>` | Burstable B1ms, 32 GB, PostgreSQL 18, database `garmin` |
+| | | (its suffix differs from the others: it is derived from its region too) |
 | Container registry | `garminacr<suffix>` | Basic; `garmin-sync` and `garmin-azure` images |
 | Key Vault | `garmin-kv-<suffix>` | RBAC mode; every secret below |
 | Managed identities | `garmin-id-ingest`, `-mcp`, `-provision` | one per workload, each reads only its own secrets |
@@ -33,6 +35,10 @@ runs it as the server admin on every deploy. The schema is not applied there:
 `0002_place_on_tablespaces.sql` needs no Azure variant. It moves tables only when both the
 `archive_data` and `nvme_indexes` tablespaces exist; a managed server has neither, so it
 records itself as applied and leaves everything on the default tablespace.
+
+Sweden Central may refuse a B1ms server for lack of capacity (`RegionalAllocationFailed`).
+`setup.ps1 -PostgresLocation northeurope` then puts the database server, and only it, in
+another region; later runs find it there by themselves.
 
 The server has a public endpoint with TLS required and the "Allow Azure services" firewall
 rule, because a Consumption environment has no fixed outbound address. The apps connect
@@ -98,8 +104,7 @@ The ingester authenticates with an OAuth2 refresh token: it posts
 `oauth1_token`, `oauth1_secret` and `garmin_user_id` are optional; the ingester fills in
 the access token and the user id on its first pass.
 
-Until it is seeded, `garmin-ingest` logs `no session: seed one, then I will pick it up`
-and the MCP `status` tool reports `no session seeded`.
+Until it is seeded, `garmin-ingest` logs `no session: seed one, then I will pick it up`.
 
 ### 1. Capture the session, on your own PC
 
@@ -134,7 +139,8 @@ az containerapp logs show -n garmin-ingest -g garmin --tail 50
 ```
 
 `-Seed` mounts the secret as `/seed/session.json` and sets `GARMIN_SESSION_FROM`. The
-ingester copies it into `ingest_session` and the database wins from then on. Success is a
+ingester copies it into `ingest_session` and the database wins from then on (the secret
+volume is readable by the image's user 65532; checked with a dummy value). Success is a
 `pass complete` line. A file that is missing, unreadable or not this JSON is skipped
 without a message of its own, so `no session` here means the seed was not accepted;
 `session rejected` means Garmin refused the token.
@@ -158,7 +164,7 @@ About 30 to 45 USD a month at Sweden Central list prices:
 
 | | USD / month |
 | --- | --- |
-| PostgreSQL B1ms (0.0199 / hour) + 32 GB storage | about 18.50 |
+| PostgreSQL B1ms + 32 GB storage | about 18.50 |
 | Container registry, Basic | 5.00 |
 | `garmin-ingest`, 0.25 vCPU + 0.5 GiB always on | 6 to 20 |
 | `garmin-mcp`, scales to zero | under 1 |

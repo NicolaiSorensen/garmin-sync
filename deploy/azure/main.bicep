@@ -56,7 +56,9 @@ var names = {
   env: '${prefix}-env'
   acr: toLower('${prefix}acr${suffix}')
   keyVault: '${prefix}-kv-${suffix}'
-  postgres: '${prefix}-pg-${suffix}'
+  // Its own suffix, from the region too: a server refused in one region (capacity) leaves its
+  // name reserved there for a while, and the same name cannot then be created in another.
+  postgres: '${prefix}-pg-${take(uniqueString(subscription().id, resourceGroup().id, postgresLocation), 8)}'
   ingest: '${prefix}-ingest'
   mcp: '${prefix}-mcp'
   provision: '${prefix}-provision'

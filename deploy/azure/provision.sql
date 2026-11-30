@@ -30,9 +30,9 @@ SELECT 'CREATE DATABASE garmin OWNER garmin_ingest'
 
 \connect garmin
 
--- As the owner: `public` belongs to pg_database_owner, whose one member is garmin_ingest.
-SET ROLE garmin_ingest;
-
+-- `public` belongs to pg_database_owner on stock PostgreSQL and to azure_pg_admin on Azure.
+-- The admin is a member of both, so these hold whichever it is.
+GRANT ALL ON SCHEMA public TO garmin_ingest;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO garmin_mcp;
 
@@ -41,14 +41,17 @@ GRANT USAGE ON SCHEMA public TO garmin_mcp;
 ALTER DEFAULT PRIVILEGES FOR ROLE garmin_ingest IN SCHEMA public
   GRANT SELECT ON TABLES TO garmin_mcp;
 
-RESET ROLE;
-
 -- A GRANT the grantor may not make is a warning, not an error, so check what actually holds.
-DO $$ BEGIN
-  IF NOT has_schema_privilege('garmin_ingest', 'public', 'CREATE')
-     OR NOT has_schema_privilege('garmin_mcp', 'public', 'USAGE')
-     OR has_schema_privilege('garmin_mcp', 'public', 'CREATE')
-     OR has_database_privilege('garmin_mcp', 'garmin', 'CREATE') THEN
-    RAISE EXCEPTION 'the grants on database garmin are not what provision.sql intends';
+DO $$
+DECLARE
+  ingest_creates boolean := has_schema_privilege('garmin_ingest', 'public', 'CREATE');
+  mcp_uses       boolean := has_schema_privilege('garmin_mcp', 'public', 'USAGE');
+  mcp_creates    boolean := has_schema_privilege('garmin_mcp', 'public', 'CREATE')
+                            OR has_database_privilege('garmin_mcp', 'garmin', 'CREATE');
+BEGIN
+  IF NOT ingest_creates OR NOT mcp_uses OR mcp_creates THEN
+    RAISE EXCEPTION 'grants on garmin are wrong: ingest creates=%, mcp uses=%, mcp creates=% (public is owned by %)',
+      ingest_creates, mcp_uses, mcp_creates,
+      (SELECT nspowner::regrole FROM pg_namespace WHERE nspname = 'public');
   END IF;
 END $$;

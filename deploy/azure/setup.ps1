@@ -12,7 +12,7 @@
     2. Generates the secrets that are missing straight into Key Vault (Postgres admin password,
        the two role passwords, the MCP bearer token). Never prints or overwrites them.
     3. Builds the two images in the registry with `az acr build` when their tags are not there:
-       garmin-sync:<git commit> from this checkout, garmin-azure:<hash of its sources>.
+       garmin-sync:<last commit to its sources> from this checkout, garmin-azure:<hash of its sources>.
     4. Deploys stage "data" (PostgreSQL, DSN secrets, secret access, the provision job), runs
        the provision job and waits for it.
     5. Deploys stage "apps" (garmin-ingest, garmin-mcp) and prints the MCP address.
@@ -28,6 +28,8 @@
 param(
     [string]$ResourceGroup = 'garmin',
     [string]$Location = 'swedencentral',
+    # Only when PostgreSQL is refused in -Location (RegionalAllocationFailed), e.g. northeurope.
+    [string]$PostgresLocation,
     [string]$Account = 'owner',
     [string]$TimeZone = 'Europe/Copenhagen',
     [string]$McpAllowedIps = '',
@@ -116,8 +118,11 @@ if ($LASTEXITCODE -ne 0) { Fail "no access to the secrets in $vault after 5 minu
 'pg-admin-password', 'db-ingest-password', 'db-mcp-password', 'mcp-token' | ForEach-Object { New-Secret $_ }
 
 # ---------------------------------------------------------------------------------------- images
-$imageTag = (git -C $repo rev-parse --short=12 HEAD).Trim()
-if (git -C $repo status --porcelain -- . ':!deploy/azure') { Fail 'commit or stash changes outside deploy/azure first: the image is tagged by git commit.' }
+# Tagged by the last commit that touched what the image is built from, so a change to the
+# documentation or to this directory does not cost a 20-minute rebuild.
+$imageSources = 'Cargo.toml', 'Cargo.lock', 'crates', 'src', 'db-migrations', 'deploy/Dockerfile'
+if (git -C $repo status --porcelain -- @imageSources) { Fail 'commit or stash the changes to the image sources first: the image is tagged by git commit.' }
+$imageTag = (git -C $repo log -1 --format=%h --abbrev=12 -- @imageSources).Trim()
 $opsFiles = 'Dockerfile', 'Caddyfile', 'provision.sql' | ForEach-Object { (Get-FileHash (Join-Path $here $_) -Algorithm SHA256).Hash }
 $opsTag = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($opsFiles -join ''))).Substring(0, 12).ToLower()
 
@@ -137,6 +142,12 @@ $tags = @{ imageTag = $imageTag; opsImageTag = $opsTag }
 # ---------------------------------------------------------------------------------------- data
 # A new DSN version restarts the apps, so the DSNs are written only when one is missing.
 $writeDsns = -not ((Test-Secret 'garmin-dsn') -and (Test-Secret 'garmin-mcp-dsn'))
+if (-not $PostgresLocation) {
+    # An existing server keeps its region, so a later plain run does not try to move it.
+    $PostgresLocation = az postgres flexible-server list --resource-group $ResourceGroup --query '[0].location' -o tsv 2>$null
+    if ($PostgresLocation) { $PostgresLocation = $PostgresLocation.Replace(' ', '').ToLower() } else { $PostgresLocation = $Location }
+}
+$tags.postgresLocation = $PostgresLocation
 $data = Deploy-Stage 'data' ($tags + @{ writeDsns = $writeDsns.ToString().ToLower() })
 
 Say 'Running the provision job (database + roles) ...'
