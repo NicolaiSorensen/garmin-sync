@@ -52,3 +52,6 @@ To replace a dead refresh token, delete the `ingest_session` row and seed again.
 `deploy/provision-garmin-db.sql` creates the `garmin` database and its two roles
 (`garmin_ingest` read-write, `garmin_mcp` read-only). `deploy/compose.yaml` runs both
 services on `homelab-network`; `deploy/Dockerfile` builds the static musl image.
+
+`deploy/azure/` is the same pair on Azure Container Apps with its own PostgreSQL server,
+the MCP server behind a bearer token: see `deploy/azure/README.md`.
