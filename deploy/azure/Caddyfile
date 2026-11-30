@@ -1,0 +1,33 @@
+# The access control in front of garmin-mcp, which has none of its own.
+#
+# A request reaches the server on loopback only when it carries
+# `Authorization: Bearer <GARMIN_MCP_TOKEN>`; everything else is a 401. The container's
+# command (main.bicep) refuses to start without a token of at least 32 characters. TLS ends
+# at the Container Apps ingress, so this listens on plain HTTP inside the replica.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	# For the platform's startup probe. Says "ok" or 503, nothing about the archive.
+	handle /healthz {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	@authorized header Authorization "Bearer {$GARMIN_MCP_TOKEN}"
+	handle @authorized {
+		reverse_proxy 127.0.0.1:8000 {
+			# The server never needs the token, so it never sees it.
+			header_up -Authorization
+			# MCP answers can be event streams; do not buffer them.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		header WWW-Authenticate "Bearer"
+		respond "unauthorized" 401
+	}
+}
